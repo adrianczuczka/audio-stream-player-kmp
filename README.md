@@ -12,6 +12,12 @@ Designed for feeding audio as it arrives from a TTS or realtime voice API
 (OpenAI, ElevenLabs, Cartesia, Google, ...): feed arbitrary-length PCM chunks,
 playback starts immediately and plays gaplessly.
 
+<img src="doc/demo.gif" width="636" alt="The demo app running side by side on Android (Jetpack Compose) and iOS (SwiftUI), streaming a jittery TTS-style byte stream from shared Kotlin code, with a buffer gauge and underrun recovery">
+
+*One shared engine, two native UIs: the [demo apps](#demo-apps) stream a
+jittery synthetic utterance while showing buffered audio and underrun
+recovery.*
+
 This is the Kotlin Multiplatform sibling of the
 [`audio_stream_player`](https://pub.dev/packages/audio_stream_player) Flutter
 package and tracks its core behavior. The native engines are the same:
@@ -78,6 +84,21 @@ playback resumes automatically when more data is fed.
 By default the player configures the audio session for playback (category
 `playback`, mode `spokenAudio`) and activates it on `play()`. Pass
 `configureAudioSession = false` to manage the session yourself.
+
+## Demo apps
+
+The GIF above is the checked-in demo, one app per platform sharing one
+engine:
+
+- [`demo-shared`](demo-shared/src/commonMain/kotlin/com/adrianczuczka/audiostreamplayer/demo)
+  – common Kotlin driving the player: synthesizes a robot-speech utterance,
+  feeds it in ~100ms chunks with network-like jitter, and reduces state,
+  events, and buffer level into one UI state.
+- [`demo-android`](demo-android/src/main/kotlin/com/adrianczuczka/audiostreamplayer/demo/MainActivity.kt)
+  – Jetpack Compose UI. Run with `./gradlew :demo-android:installDebug`.
+- [`demo-ios`](demo-ios/iosApp/DemoApp.swift) – SwiftUI consuming the shared
+  engine through a Kotlin/Native framework. Boot a simulator, then run
+  `./demo-ios/build-and-run.sh` (no Xcode project needed).
 
 ## Supported targets
 

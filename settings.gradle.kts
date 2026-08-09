@@ -16,5 +16,7 @@ dependencyResolutionManagement {
 }
 
 include(":audio-stream-player")
+include(":demo-android")
+include(":demo-shared")
 include(":smoke-test")
 include(":smoke-ios")
