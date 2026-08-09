@@ -1,7 +1,12 @@
 # audio-stream-player
 
-Low-latency raw PCM streaming audio player for Kotlin Multiplatform
-(Android, iOS, macOS).
+**Low-latency raw PCM streaming audio player for Kotlin Multiplatform
+(Android, iOS, macOS).**
+
+[![Maven Central](https://img.shields.io/maven-central/v/com.adrianczuczka/audio-stream-player)](https://central.sonatype.com/artifact/com.adrianczuczka/audio-stream-player)
+![License](https://img.shields.io/badge/License-MIT-blue.svg)
+![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)
+![Platforms](https://img.shields.io/badge/Platforms-Android_%7C_iOS_%7C_macOS-3DDC84)
 
 Designed for feeding audio as it arrives from a TTS or realtime voice API
 (OpenAI, ElevenLabs, Cartesia, Google, ...): feed arbitrary-length PCM chunks,
@@ -81,4 +86,4 @@ By default the player configures the audio session for playback (category
 
 ## License
 
-MIT
+[MIT](LICENSE)
