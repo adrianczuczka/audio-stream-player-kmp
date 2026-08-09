@@ -18,6 +18,10 @@ playback starts immediately and plays gaplessly.
 jittery synthetic utterance while showing buffered audio and underrun
 recovery.*
 
+🔊 **[Watch the demo with sound](doc/demo-sound.mp4)** – real captured
+playback: first Android streams with jitter off (gapless), then iOS streams
+over a simulated congested network and audibly recovers from underruns.
+
 This is the Kotlin Multiplatform sibling of the
 [`audio_stream_player`](https://pub.dev/packages/audio_stream_player) Flutter
 package and tracks its core behavior. The native engines are the same:
@@ -102,8 +106,11 @@ engine:
 
 ## Supported targets
 
-`android` (minSdk 23), `iosArm64`, `iosSimulatorArm64`, `iosX64`,
-`macosArm64`, `macosX64`.
+| Platform | Backend | Targets | Minimum |
+| --- | --- | --- | --- |
+| Android | `AudioTrack` (`MODE_STREAM`) | `android` | API 23 |
+| iOS | `AVAudioEngine` | `iosArm64`, `iosSimulatorArm64`, `iosX64` | 14.0 |
+| macOS | `AVAudioEngine` | `macosArm64`, `macosX64` | 11.0 |
 
 ## License
 
