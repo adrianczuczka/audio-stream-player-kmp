@@ -12,6 +12,8 @@ Designed for feeding audio as it arrives from a TTS or realtime voice API
 (OpenAI, ElevenLabs, Cartesia, Google, ...): feed arbitrary-length PCM chunks,
 playback starts immediately and plays gaplessly.
 
+<div align="center">
+
 <img src="doc/demo.gif" width="636" alt="The demo app running side by side on Android (Jetpack Compose) and iOS (SwiftUI), streaming a jittery TTS-style byte stream from shared Kotlin code, with a buffer gauge and underrun recovery">
 
 *One shared engine, two native UIs: the [demo apps](#demo-apps) stream a
@@ -21,6 +23,8 @@ recovery.*
 🔊 **[Watch the demo with sound](doc/demo-sound.mp4)** – real captured
 playback: first Android streams with jitter off (gapless), then iOS streams
 over a simulated congested network and audibly recovers from underruns.
+
+</div>
 
 This is the Kotlin Multiplatform sibling of the
 [`audio_stream_player`](https://pub.dev/packages/audio_stream_player) Flutter
