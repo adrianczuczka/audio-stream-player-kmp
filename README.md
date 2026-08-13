@@ -12,6 +12,18 @@ Designed for feeding audio as it arrives from a TTS or realtime voice API
 (OpenAI, ElevenLabs, Cartesia, Google, ...): feed arbitrary-length PCM chunks,
 playback starts immediately and plays gaplessly.
 
+```kotlin
+implementation("com.adrianczuczka:audio-stream-player:0.1.0")
+```
+
+```kotlin
+val player = AudioStreamPlayer(sampleRate = 24000)
+player.play()
+ttsResponse.collect { chunk -> player.feed(chunk) }
+player.endOfStream() // suspends until the last sample has played
+player.dispose()
+```
+
 <div align="center">
 
 <img src="doc/demo.gif" width="636" alt="The demo app running side by side on Android (Jetpack Compose) and iOS (SwiftUI), streaming a jittery TTS-style byte stream from shared Kotlin code, with a buffer gauge and underrun recovery">
@@ -25,12 +37,6 @@ playback: first Android streams with jitter off (gapless), then iOS streams
 over a simulated congested network and audibly recovers from underruns.
 
 </div>
-
-This is the Kotlin Multiplatform sibling of the
-[`audio_stream_player`](https://pub.dev/packages/audio_stream_player) Flutter
-package and tracks its core behavior. The native engines are the same:
-`AudioTrack` in `MODE_STREAM` on Android, `AVAudioEngine` +
-`AVAudioPlayerNode` on Apple platforms.
 
 ## Installation
 
@@ -109,6 +115,10 @@ engine:
   `./demo-ios/build-and-run.sh` (no Xcode project needed).
 
 ## Supported targets
+
+This library is the Kotlin Multiplatform sibling of the
+[`audio_stream_player`](https://pub.dev/packages/audio_stream_player) Flutter
+package and uses the same native backends.
 
 | Platform | Backend | Targets | Minimum |
 | --- | --- | --- | --- |
