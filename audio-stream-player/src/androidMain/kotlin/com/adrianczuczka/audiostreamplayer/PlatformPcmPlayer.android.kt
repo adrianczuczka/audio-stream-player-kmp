@@ -24,9 +24,12 @@ internal actual class PlatformPcmPlayer actual constructor(
     private val sampleRate: Int,
     channels: Int,
     isFloat: Boolean,
+    audioSession: AudioSessionConfig,
     private val emit: (PlatformEvent) -> Unit,
 ) {
     private object EndOfStream
+
+    internal val managesFocus: Boolean = audioSession != AudioSessionConfig.MANUAL
 
     private val bytesPerFrame = channels * (if (isFloat) 4 else 2)
     private val channelMask =
@@ -48,6 +51,9 @@ internal actual class PlatformPcmPlayer actual constructor(
     private var volume = 1.0f
     private var framesWritten = 0L
     private var underrunReported = false
+    // Set when an audio focus loss paused the player, so focus regain may
+    // resume it. Cleared by any explicit control.
+    private var pausedByFocusLoss = false
     // Bumped on stop/dispose; the writer abandons in-flight work when it changes.
     private var generation = 0L
 
@@ -61,13 +67,18 @@ internal actual class PlatformPcmPlayer actual constructor(
             priority = Thread.MAX_PRIORITY
             start()
         }
+        AndroidAudioFocusCoordinator.register(this)
     }
+
+    /** True when the player is neither playing nor paused. */
+    internal val isIdle: Boolean
+        get() = synchronized(lock) { released || !playing }
 
     private fun buildTrack(): AudioTrack {
         val minBuffer = AudioTrack.getMinBufferSize(sampleRate, channelMask, encoding)
         if (minBuffer <= 0) {
             throw IllegalArgumentException(
-                "Unsupported PCM configuration: ${sampleRate}Hz, mask $channelMask"
+                "Unsupported PCM configuration: ${sampleRate}Hz, mask $channelMask",
             )
         }
         val builder = AudioTrack.Builder()
@@ -75,14 +86,14 @@ internal actual class PlatformPcmPlayer actual constructor(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
+                    .build(),
             )
             .setAudioFormat(
                 AudioFormat.Builder()
                     .setSampleRate(sampleRate)
                     .setChannelMask(channelMask)
                     .setEncoding(encoding)
-                    .build()
+                    .build(),
             )
             .setTransferMode(AudioTrack.MODE_STREAM)
             .setBufferSizeInBytes(minBuffer * 4)
@@ -108,22 +119,60 @@ internal actual class PlatformPcmPlayer actual constructor(
     }
 
     actual fun play() {
-        synchronized(lock) {
-            if (released || (playing && !paused)) return
-            playing = true
-            paused = false
-            track.play()
+        if (managesFocus && !AndroidAudioFocusCoordinator.requestFocus()) {
+            throw AudioFocusDeniedException()
         }
-        emit(PlatformEvent.StateChanged(PlayerState.PLAYING))
+        try {
+            synchronized(lock) {
+                pausedByFocusLoss = false
+                if (released || (playing && !paused)) return
+                playing = true
+                paused = false
+                track.play()
+            }
+        } catch (e: Exception) {
+            AndroidAudioFocusCoordinator.scheduleIdleCheck()
+            throw e
+        }
+        emitState(PlayerState.PLAYING)
     }
 
     actual fun pause() {
         synchronized(lock) {
+            // An explicit pause overrides a pending resume on focus regain.
+            pausedByFocusLoss = false
             if (released || !playing || paused) return
             paused = true
             track.pause()
         }
-        emit(PlatformEvent.StateChanged(PlayerState.PAUSED))
+        emitState(PlayerState.PAUSED)
+    }
+
+    /**
+     * Another app took audio focus. Pauses a playing player; with [resumable]
+     * set, [resumeAfterFocusGain] resumes it when focus comes back.
+     */
+    internal fun pauseForFocusLoss(resumable: Boolean) {
+        synchronized(lock) {
+            if (!resumable) pausedByFocusLoss = false
+            if (released || !playing || paused) return
+            paused = true
+            pausedByFocusLoss = resumable
+            track.pause()
+        }
+        emitState(PlayerState.PAUSED)
+    }
+
+    /** Resumes a player that a transient focus loss paused. */
+    internal fun resumeAfterFocusGain() {
+        synchronized(lock) {
+            if (!pausedByFocusLoss) return
+        }
+        try {
+            play()
+        } catch (e: Exception) {
+            emit(PlatformEvent.Error("Could not resume after focus loss: ${e.message}"))
+        }
     }
 
     actual fun stop() {
@@ -133,7 +182,7 @@ internal actual class PlatformPcmPlayer actual constructor(
             wasActive = playing
             resetLocked()
         }
-        if (wasActive) emit(PlatformEvent.StateChanged(PlayerState.IDLE))
+        if (wasActive) emitState(PlayerState.IDLE)
     }
 
     actual fun endOfStream() {
@@ -174,6 +223,12 @@ internal actual class PlatformPcmPlayer actual constructor(
         }
         writer.interrupt()
         writer.join(1000)
+        AndroidAudioFocusCoordinator.unregister(this)
+    }
+
+    private fun emitState(state: PlayerState) {
+        emit(PlatformEvent.StateChanged(state))
+        AndroidAudioFocusCoordinator.scheduleIdleCheck()
     }
 
     /** Stops playback, discards buffered audio, and swaps in a fresh track. */
@@ -183,6 +238,7 @@ internal actual class PlatformPcmPlayer actual constructor(
         queuedBytes.set(0)
         playing = false
         paused = false
+        pausedByFocusLoss = false
         underrunReported = false
         framesWritten = 0
         track.release()
@@ -222,7 +278,7 @@ internal actual class PlatformPcmPlayer actual constructor(
                 currentTrack = track
             }
             val written = currentTrack.write(
-                data, offset, data.size - offset, AudioTrack.WRITE_NON_BLOCKING
+                data, offset, data.size - offset, AudioTrack.WRITE_NON_BLOCKING,
             )
             if (written < 0) {
                 synchronized(lock) {
@@ -313,7 +369,7 @@ internal actual class PlatformPcmPlayer actual constructor(
             wasPlaying = playing
             resetLocked()
         }
-        if (wasPlaying) emit(PlatformEvent.StateChanged(PlayerState.IDLE))
+        if (wasPlaying) emitState(PlayerState.IDLE)
         emit(PlatformEvent.Drained)
     }
 }

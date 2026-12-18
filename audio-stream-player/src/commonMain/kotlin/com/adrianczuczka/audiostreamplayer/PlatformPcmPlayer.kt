@@ -10,7 +10,7 @@ internal sealed interface PlatformEvent {
 
 /**
  * The native PCM streaming engine: AudioTrack on Android, AVAudioEngine +
- * AVAudioPlayerNode on Apple platforms.
+ * AVAudioPlayerNode on Apple platforms, and Web Audio AudioContext on JS.
  *
  * Receives only frame-aligned data — alignment is handled by
  * [AudioStreamPlayer] before it reaches this class.
@@ -19,6 +19,7 @@ internal expect class PlatformPcmPlayer(
     sampleRate: Int,
     channels: Int,
     isFloat: Boolean,
+    audioSession: AudioSessionConfig,
     emit: (PlatformEvent) -> Unit,
 ) {
     fun feed(data: ByteArray)
@@ -31,11 +32,15 @@ internal expect class PlatformPcmPlayer(
     fun release()
 }
 
-/**
- * Configures the platform audio session for playback (iOS: category
- * `playback`, mode `spokenAudio`). No-op on Android and macOS.
- */
-internal expect fun configurePlaybackAudioSession()
+// iOS AVAudioSession lifecycle hooks invoked by AppleAudioSessionCoordinator.
+// No-ops on Android, macOS, and JS.
+internal expect fun configureAppleAudioSession(config: AudioSessionConfig)
 
-/** Activates the platform audio session (iOS: `setActive(true)`). No-op elsewhere. */
-internal expect fun activatePlaybackAudioSession()
+internal expect fun activateAppleAudioSession()
+
+internal expect fun deactivateAppleAudioSession()
+
+internal expect fun ensureAppleInterruptionObserver(
+    onBegan: () -> Unit,
+    onEnded: (shouldResume: Boolean) -> Unit,
+)

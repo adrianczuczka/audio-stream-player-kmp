@@ -14,13 +14,17 @@ import kotlinx.cinterop.set
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 import platform.AVFAudio.AVAudioEngine
+import platform.AVFAudio.AVAudioEngineConfigurationChangeNotification
 import platform.AVFAudio.AVAudioFormat
 import platform.AVFAudio.AVAudioPCMBuffer
 import platform.AVFAudio.AVAudioPCMFormatFloat32
 import platform.AVFAudio.AVAudioPlayerNode
 import platform.AVFAudio.AVAudioPlayerNodeCompletionDataPlayedBack
 import platform.Foundation.NSError
+import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSRecursiveLock
+import platform.darwin.NSObjectProtocol
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
@@ -31,19 +35,24 @@ import platform.darwin.dispatch_get_main_queue
  * scheduled back-to-back, which `AVAudioPlayerNode` plays gaplessly. The
  * engine's mixer resamples from the stream's rate to the hardware rate.
  *
- * Unlike the Flutter plugin's Swift implementation (main-thread confined via
- * the method channel), callers may be on any thread here, so state is guarded
- * by a recursive lock. Buffer completions hop to the main queue before taking
- * it: player-node commands serialize through AVFAudio's completion queue, so
- * a drain's `node.stop()` issued from inside the callback deadlocks. The lock
- * stays recursive because `node.stop()` can still fire completion handlers
+ * Callers may be on any thread, so state is guarded by a recursive lock.
+ * Buffer completions hop to the main queue before taking it: player-node
+ * commands serialize through AVFAudio's completion queue, so a drain's
+ * `node.stop()` issued from inside the callback deadlocks. The lock stays
+ * recursive because `node.stop()` can still fire completion handlers
  * synchronously on the stopping thread; generation checks make those no-ops.
+ *
+ * The engine stops itself on a configuration change (a route or hardware
+ * sample-rate change, such as connecting AirPods mid-utterance). This player
+ * observes `AVAudioEngineConfigurationChangeNotification` and restarts the
+ * engine if it was audibly playing.
  */
 @OptIn(ExperimentalForeignApi::class, kotlinx.cinterop.BetaInteropApi::class)
 internal actual class PlatformPcmPlayer actual constructor(
     private val sampleRate: Int,
     private val channels: Int,
     private val isFloat: Boolean,
+    audioSession: AudioSessionConfig,
     private val emit: (PlatformEvent) -> Unit,
 ) {
     private val engine = AVAudioEngine()
@@ -67,11 +76,27 @@ internal actual class PlatformPcmPlayer actual constructor(
     private var buffersPending = 0
     // Bumped on stop/dispose so completions from cleared buffers are ignored.
     private var generation = 0L
+    private var configChangeObserver: NSObjectProtocol? = null
+    private var _pausedByInterruption = false
+
+    internal val isIdle: Boolean
+        get() = locked { !playing }
+
+    internal val pausedByInterruption: Boolean
+        get() = locked { _pausedByInterruption }
 
     init {
+        AppleAudioSessionCoordinator.register(this, audioSession)
         engine.attachNode(node)
         engine.connect(node, to = engine.mainMixerNode, format = format)
         engine.prepare()
+        configChangeObserver = NSNotificationCenter.defaultCenter.addObserverForName(
+            name = AVAudioEngineConfigurationChangeNotification,
+            `object` = engine,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            handleConfigurationChange()
+        }
     }
 
     private inline fun <T> locked(block: () -> T): T {
@@ -105,25 +130,34 @@ internal actual class PlatformPcmPlayer actual constructor(
     }
 
     actual fun play() {
-        val changed = locked {
-            if (playing && !paused) return@locked false
-            if (!engine.running) startEngine()
-            node.play()
-            playing = true
-            paused = false
-            true
+        try {
+            AppleAudioSessionCoordinator.prepareForPlay()
+            val changed = locked {
+                _pausedByInterruption = false
+                if (playing && !paused) return@locked false
+                if (!engine.running) startEngine()
+                node.play()
+                playing = true
+                paused = false
+                true
+            }
+            if (changed) emitState(PlayerState.PLAYING)
+        } catch (e: Throwable) {
+            AppleAudioSessionCoordinator.scheduleIdleCheck()
+            throw e
         }
-        if (changed) emit(PlatformEvent.StateChanged(PlayerState.PLAYING))
     }
 
     actual fun pause() {
         val changed = locked {
+            // An explicit pause overrides a pending resume after an interruption.
+            _pausedByInterruption = false
             if (!playing || paused) return@locked false
             node.pause()
             paused = true
             true
         }
-        if (changed) emit(PlatformEvent.StateChanged(PlayerState.PAUSED))
+        if (changed) emitState(PlayerState.PAUSED)
     }
 
     actual fun stop() {
@@ -132,7 +166,7 @@ internal actual class PlatformPcmPlayer actual constructor(
             resetLocked()
             was
         }
-        if (wasActive) emit(PlatformEvent.StateChanged(PlayerState.IDLE))
+        if (wasActive) emitState(PlayerState.IDLE)
     }
 
     actual fun endOfStream() {
@@ -157,9 +191,82 @@ internal actual class PlatformPcmPlayer actual constructor(
     }
 
     actual fun release() {
-        locked { resetLocked() }
+        val observer = locked {
+            val obs = configChangeObserver
+            configChangeObserver = null
+            resetLocked()
+            obs
+        }
+        if (observer != null) {
+            NSNotificationCenter.defaultCenter.removeObserver(observer)
+        }
         engine.stop()
         engine.detachNode(node)
+        AppleAudioSessionCoordinator.unregister(this)
+    }
+
+    /**
+     * Stops the engine of an idle player so the audio session can be
+     * deactivated without running I/O. A player with audio fed ahead of
+     * `play()` keeps its engine so stopping never drops that audio.
+     */
+    internal fun stopEngineIfIdle(): Boolean = locked {
+        if (!playing && buffersPending == 0 && engine.running) {
+            engine.stop()
+        }
+        !engine.running
+    }
+
+    internal fun interruptionBegan() {
+        val changed = locked {
+            if (!playing || paused) return@locked false
+            node.pause()
+            paused = true
+            _pausedByInterruption = true
+            true
+        }
+        if (changed) emitState(PlayerState.PAUSED)
+    }
+
+    internal fun resumeAfterInterruption() {
+        if (!pausedByInterruption) return
+        try {
+            play()
+        } catch (e: Throwable) {
+            emitError("Could not resume after interruption: ${e.message}")
+        }
+    }
+
+    internal fun clearInterruption() {
+        locked { _pausedByInterruption = false }
+    }
+
+    internal fun emitError(message: String) {
+        emit(PlatformEvent.Error(message))
+    }
+
+    private fun handleConfigurationChange() {
+        var errorMessage: String? = null
+        locked {
+            if (!playing || paused) return
+            try {
+                startEngine()
+                node.play()
+            } catch (e: Throwable) {
+                node.pause()
+                paused = true
+                errorMessage = "Could not restart audio after a route change: ${e.message}"
+            }
+        }
+        if (errorMessage != null) {
+            emitError(errorMessage!!)
+            emitState(PlayerState.PAUSED)
+        }
+    }
+
+    private fun emitState(state: PlayerState) {
+        emit(PlatformEvent.StateChanged(state))
+        AppleAudioSessionCoordinator.scheduleIdleCheck()
     }
 
     private fun resetLocked() {
@@ -167,6 +274,7 @@ internal actual class PlatformPcmPlayer actual constructor(
         node.stop()
         playing = false
         paused = false
+        _pausedByInterruption = false
         eosPending = false
         underrunReported = false
         framesScheduled = 0
@@ -199,7 +307,7 @@ internal actual class PlatformPcmPlayer actual constructor(
             resetLocked()
             was
         }
-        if (wasActive) emit(PlatformEvent.StateChanged(PlayerState.IDLE))
+        if (wasActive) emitState(PlayerState.IDLE)
         emit(PlatformEvent.Drained)
     }
 
@@ -208,7 +316,7 @@ internal actual class PlatformPcmPlayer actual constructor(
             val error = alloc<ObjCObjectVar<NSError?>>()
             if (!engine.startAndReturnError(error.ptr)) {
                 throw IllegalStateException(
-                    "Audio engine failed to start: ${error.value?.localizedDescription}"
+                    "Audio engine failed to start: ${error.value?.localizedDescription}",
                 )
             }
         }

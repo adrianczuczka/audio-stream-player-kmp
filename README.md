@@ -1,19 +1,20 @@
 # audio-stream-player
 
 **Low-latency raw PCM streaming audio player for Kotlin Multiplatform
-(Android, iOS, macOS).**
+(Android, iOS, macOS, Web).**
 
+[![CI](https://github.com/adrianczuczka/audio-stream-player-kmp/actions/workflows/ci.yml/badge.svg)](https://github.com/adrianczuczka/audio-stream-player-kmp/actions/workflows/ci.yml)
 [![Maven Central](https://img.shields.io/maven-central/v/com.adrianczuczka/audio-stream-player)](https://central.sonatype.com/artifact/com.adrianczuczka/audio-stream-player)
 ![License](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Kotlin](https://img.shields.io/badge/Kotlin-2.3-7F52FF?logo=kotlin&logoColor=white)
-![Platforms](https://img.shields.io/badge/Platforms-Android_%7C_iOS_%7C_macOS-3DDC84)
+![Platforms](https://img.shields.io/badge/Platforms-Android_%7C_iOS_%7C_macOS_%7C_Web-3DDC84)
 
 Designed for feeding audio as it arrives from a TTS or realtime voice API
 (OpenAI, ElevenLabs, Cartesia, Google, ...): feed arbitrary-length PCM chunks,
 playback starts immediately and plays gaplessly.
 
 ```kotlin
-implementation("com.adrianczuczka:audio-stream-player:0.1.0")
+implementation("com.adrianczuczka:audio-stream-player:0.2.0")
 ```
 
 ```kotlin
@@ -47,7 +48,7 @@ Available on Maven Central. Add `mavenCentral()` to your repositories, then:
 kotlin {
     sourceSets {
         commonMain.dependencies {
-            implementation("com.adrianczuczka:audio-stream-player:0.1.0")
+            implementation("com.adrianczuczka:audio-stream-player:0.2.0")
         }
     }
 }
@@ -58,7 +59,7 @@ With a version catalog:
 ```toml
 # gradle/libs.versions.toml
 [libraries]
-audio-stream-player = { module = "com.adrianczuczka:audio-stream-player", version = "0.1.0" }
+audio-stream-player = { module = "com.adrianczuczka:audio-stream-player", version = "0.2.0" }
 ```
 
 - In a plain Android project the same coordinate resolves to the Android
@@ -93,11 +94,44 @@ player.events   // SharedFlow<AudioStreamPlayerEvent>: Underrun, Error
 An underrun (buffer ran dry mid-stream) keeps the player in `PLAYING`;
 playback resumes automatically when more data is fed.
 
-### iOS audio session
+### Audio session, focus, and interruptions
 
-By default the player configures the audio session for playback (category
-`playback`, mode `spokenAudio`) and activates it on `play()`. Pass
-`configureAudioSession = false` to manage the session yourself.
+By default (`AudioSessionConfig.PLAYBACK`):
+
+- **iOS**: configures `AVAudioSession` with `.playback` / `.spokenAudio`,
+  activates it on `play()`, pauses on system interruptions (phone calls, Siri)
+  and resumes when `.shouldResume` is set, restarts `AVAudioEngine` across
+  route changes (such as connecting AirPods mid-utterance), and deactivates the
+  session ~1 second after every player is idle so other apps' audio resumes.
+- **Android**: requests transient audio focus
+  (`AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK`, pausing instead of ducking speech) on
+  `play()`, pauses/resumes on focus loss/gain, abandons focus ~1 second after
+  every player is idle, and throws `AudioFocusDeniedException` if the system
+  refuses focus. The application `Context` is captured automatically via a
+  bundled `ContentProvider` (or supply one manually with
+  `AudioStreamPlayerAndroid.init(context)` in custom processes/tests).
+- **macOS**: restarts `AVAudioEngine` across route changes and stops idle
+  engines after ~1 second.
+
+For realtime voice apps that record from the microphone while playing, use
+`AudioSessionConfig.VOICE_CHAT`:
+
+```kotlin
+val player = AudioStreamPlayer(
+    sampleRate = 24000,
+    audioSession = AudioSessionConfig.VOICE_CHAT,
+)
+```
+
+To manage the iOS audio session and Android audio focus yourself, pass
+`AudioSessionConfig.MANUAL`.
+
+### Web notes
+
+- Browsers only allow audio playback after a user gesture — make the first
+  `play()` call from a user interaction handler.
+- The Web Audio spec guarantees sample rates from 8000–96000 Hz (most browsers
+  accept a wider range).
 
 ## Demo apps
 
@@ -127,6 +161,7 @@ React Native / Expo package, sharing the same native backends.
 | Android | `AudioTrack` (`MODE_STREAM`) | `android` | API 23 |
 | iOS | `AVAudioEngine` | `iosArm64`, `iosSimulatorArm64`, `iosX64` | 14.0 |
 | macOS | `AVAudioEngine` | `macosArm64`, `macosX64` | 11.0 |
+| Web | Web Audio API (`AudioContext`) | `js` (`browser`, `nodejs`) | Modern browsers |
 
 ## License
 

@@ -1,0 +1,8 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <provider
+            android:name="com.adrianczuczka.audiostreamplayer.AudioStreamPlayerInitProvider"
+            android:authorities="${applicationId}.audiostreamplayer-init"
+            android:exported="false" />
+    </application>
+</manifest>

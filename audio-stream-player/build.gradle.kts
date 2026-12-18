@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "com.adrianczuczka"
-version = "0.1.0"
+version = "0.2.0"
 
 kotlin {
     explicitApi()
@@ -34,6 +34,17 @@ kotlin {
     macosX64()
     macosArm64()
 
+    js {
+        browser {
+            testTask {
+                // Headless Chrome is not guaranteed in CI; commonTest + jsTest
+                // run on Node via jsNodeTest.
+                enabled = false
+            }
+        }
+        nodejs()
+    }
+
     sourceSets {
         commonMain.dependencies {
             api(libs.kotlinx.coroutines.core)
@@ -54,7 +65,7 @@ mavenPublishing {
         name.set("audio-stream-player")
         description.set(
             "Low-latency raw PCM streaming audio player for Kotlin Multiplatform " +
-                "(Android, iOS, macOS). Feed audio chunks as they arrive from a TTS " +
+                "(Android, iOS, macOS, Web). Feed audio chunks as they arrive from a TTS " +
                 "or realtime voice API."
         )
         url.set("https://github.com/adrianczuczka/audio-stream-player-kmp")

@@ -38,23 +38,44 @@ import kotlinx.coroutines.flow.asStateFlow
  *   need to match the device's output; resampling is handled natively.
  * @property channels Number of interleaved channels in the fed PCM data.
  * @property format Sample encoding of the fed PCM data.
- * @param configureAudioSession On iOS, configure the audio session for
- *   playback (category `playback`, mode `spokenAudio`) and activate it on
- *   [play]. Pass false if you manage the session yourself. Ignored on Android
- *   and macOS.
+ * @property audioSession How the player manages the iOS audio session and
+ *   Android audio focus. Defaults to [AudioSessionConfig.PLAYBACK].
  */
 public class AudioStreamPlayer(
     public val sampleRate: Int,
     public val channels: Int = 1,
     public val format: PcmFormat = PcmFormat.S16LE,
-    configureAudioSession: Boolean = true,
+    public val audioSession: AudioSessionConfig = AudioSessionConfig.PLAYBACK,
 ) {
+    /**
+     * Compatibility constructor for 0.1.0 callers using `configureAudioSession`.
+     * Pass `audioSession = AudioSessionConfig.MANUAL` instead of
+     * `configureAudioSession = false`.
+     */
+    @Deprecated(
+        message = "Use audioSession = AudioSessionConfig.MANUAL instead of configureAudioSession = false.",
+        replaceWith = ReplaceWith(
+            "AudioStreamPlayer(sampleRate, channels, format, " +
+                "if (configureAudioSession) AudioSessionConfig.PLAYBACK else AudioSessionConfig.MANUAL)",
+        ),
+    )
+    public constructor(
+        sampleRate: Int,
+        channels: Int = 1,
+        format: PcmFormat = PcmFormat.S16LE,
+        configureAudioSession: Boolean,
+    ) : this(
+        sampleRate = sampleRate,
+        channels = channels,
+        format = format,
+        audioSession =
+            if (configureAudioSession) AudioSessionConfig.PLAYBACK else AudioSessionConfig.MANUAL,
+    )
+
     init {
         require(sampleRate in 4000..384000) { "sampleRate out of range: $sampleRate" }
         require(channels in 1..2) { "channels must be 1 or 2: $channels" }
     }
-
-    private val manageSession = configureAudioSession
 
     private val _state = MutableStateFlow(PlayerState.IDLE)
 
@@ -80,17 +101,13 @@ public class AudioStreamPlayer(
     @Volatile
     private var disposed = false
 
-    private val platform: PlatformPcmPlayer
-
-    init {
-        if (manageSession) configurePlaybackAudioSession()
-        platform = PlatformPcmPlayer(
-            sampleRate = sampleRate,
-            channels = channels,
-            isFloat = format == PcmFormat.F32LE,
-            emit = ::onPlatformEvent,
-        )
-    }
+    private val platform: PlatformPcmPlayer = PlatformPcmPlayer(
+        sampleRate = sampleRate,
+        channels = channels,
+        isFloat = format == PcmFormat.F32LE,
+        audioSession = audioSession,
+        emit = ::onPlatformEvent,
+    )
 
     /**
      * Appends a chunk of PCM bytes to the playback buffer.
@@ -115,10 +132,17 @@ public class AudioStreamPlayer(
      *
      * Safe to call before the first [feed]; the player plays silence-free from
      * the moment data arrives.
+     *
+     * Unless [audioSession] is [AudioSessionConfig.MANUAL], this activates the
+     * iOS audio session or requests transient Android audio focus. On Android
+     * it throws [AudioFocusDeniedException] if the system refuses focus, and on
+     * iOS it throws [IllegalStateException] if session activation fails.
+     *
+     * On web, browsers only allow audio to start after a user gesture — make
+     * the first [play] call from a user interaction handler.
      */
     public fun play() {
         checkNotDisposed()
-        if (manageSession) activatePlaybackAudioSession()
         platform.play()
     }
 
