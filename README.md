@@ -116,9 +116,11 @@ engine:
 
 ## Supported targets
 
-This library is the Kotlin Multiplatform sibling of the
+This library is part of the `audio_stream_player` family alongside the
 [`audio_stream_player`](https://pub.dev/packages/audio_stream_player) Flutter
-package and uses the same native backends.
+package and
+[`audio-stream-player-rn`](https://www.npmjs.com/package/audio-stream-player-rn)
+React Native / Expo package, sharing the same native backends.
 
 | Platform | Backend | Targets | Minimum |
 | --- | --- | --- | --- |
