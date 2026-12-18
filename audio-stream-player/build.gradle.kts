@@ -13,6 +13,7 @@ kotlin {
     explicitApi()
 
     compilerOptions {
+        allWarningsAsErrors.set(true)
         freeCompilerArgs.add("-Xexpect-actual-classes")
     }
 

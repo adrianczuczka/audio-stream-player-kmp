@@ -258,8 +258,8 @@ internal actual class PlatformPcmPlayer actual constructor(
                 errorMessage = "Could not restart audio after a route change: ${e.message}"
             }
         }
-        if (errorMessage != null) {
-            emitError(errorMessage!!)
+        errorMessage?.let {
+            emitError(it)
             emitState(PlayerState.PAUSED)
         }
     }
