@@ -57,7 +57,7 @@ kotlin {
 }
 
 mavenPublishing {
-    publishToMavenCentral()
+    publishToMavenCentral(automaticRelease = true)
     signAllPublications()
 
     coordinates("com.adrianczuczka", "audio-stream-player", version.toString())

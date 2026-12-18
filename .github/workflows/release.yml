@@ -1,0 +1,54 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    name: Verify, Publish to Maven Central & Create GitHub Release
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Verify tag matches build.gradle.kts version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          BUILD_VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' audio-stream-player/build.gradle.kts | head -n 1)"
+          if [ "$TAG_VERSION" != "$BUILD_VERSION" ]; then
+            echo "Tag ($GITHUB_REF_NAME) does not match build.gradle.kts version ($BUILD_VERSION)"
+            exit 1
+          fi
+
+      - name: Run tests across Android, JS, iOS, and macOS
+        run: |
+          ./gradlew \
+            :audio-stream-player:testAndroidHostTest \
+            :audio-stream-player:jsNodeTest \
+            :audio-stream-player:iosSimulatorArm64Test \
+            :audio-stream-player:macosArm64Test \
+            --no-daemon
+
+      - name: Publish to Maven Central
+        env:
+          ORG_GRADLE_PROJECT_mavenCentralUsername: ${{ secrets.MAVEN_CENTRAL_USERNAME }}
+          ORG_GRADLE_PROJECT_mavenCentralPassword: ${{ secrets.MAVEN_CENTRAL_PASSWORD }}
+          ORG_GRADLE_PROJECT_signingInMemoryKey: ${{ secrets.SIGNING_IN_MEMORY_KEY }}
+          ORG_GRADLE_PROJECT_signingInMemoryKeyPassword: ${{ secrets.SIGNING_IN_MEMORY_KEY_PASSWORD }}
+        run: |
+          ./gradlew :audio-stream-player:publishToMavenCentral --no-daemon --no-configuration-cache
+
+      - name: Create GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release create "${GITHUB_REF_NAME}" --generate-notes
