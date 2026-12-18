@@ -1,12 +1,12 @@
 [versions]
 activityCompose = "1.13.0"
-agp = "9.2.1"
+agp = "9.5.3"
 android-compileSdk = "36"
 android-minSdk = "23"
-composeBom = "2026.06.01"
-kotlin = "2.3.0"
-kotlinxCoroutines = "1.10.2"
-mavenPublish = "0.33.0"
+composeBom = "2026.12.00"
+kotlin = "2.5.0"
+kotlinxCoroutines = "1.11.0"
+mavenPublish = "0.37.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
